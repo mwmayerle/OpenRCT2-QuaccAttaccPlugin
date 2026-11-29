@@ -1,4 +1,5 @@
 import { pluginVersion, pluginName, pluginAuthor } from "./pluginInfo";
+import { releaseStrandedGuests } from "./quaccAttacc";
 import { quaccAttaccWindow } from "./ui/window";
 
 registerPlugin({
@@ -15,5 +16,9 @@ registerPlugin({
 	main: () =>
 	{
 		ui.registerMenuItem("Quacc Attacc", () => quaccAttaccWindow.open());
+
+		// Free guests left hanging in the air by an attack that was cut short by a reload or a park load.
+		releaseStrandedGuests();
+		context.subscribe("map.changed", releaseStrandedGuests);
 	}
 });

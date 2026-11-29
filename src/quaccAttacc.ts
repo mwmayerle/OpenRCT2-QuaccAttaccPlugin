@@ -463,7 +463,7 @@ function grab(attack: Attack, guest: Guest): void
 				{
 					carriedGuest.x = origin.x;
 					carriedGuest.y = origin.y;
-					land(attack, carriedGuest, origin.z);
+					land(carriedGuest, origin.z);
 				}
 				releaseDuck(attack);
 				endAttack(attack);
@@ -494,7 +494,7 @@ function letGo(attack: Attack, guest: Guest): void
 {
 	releaseDuck(attack);
 	attack.phase = "busy";
-	land(attack, guest, guest.z);
+	land(guest, guest.z);
 	endAttack(attack);
 }
 
@@ -564,10 +564,10 @@ function tryToLetGo(attack: Attack, guest: Guest): void
  * into the pincer and cancels, which puts a guest back where it was 8 units higher and lets it fall from there; starting it
  * 8 units lower makes it land at exactly this height, without moving it to the middle of the tile like placing does.
  */
-function land(attack: Attack, guest: Guest, z: number): void
+function land(guest: Guest, z: number): void
 {
 	setCarried(guest, false);
-	const id = attack.guestId;
+	const id = guest.id as number;
 	const x = guest.x;
 	guest.z = z - 8;
 	runPickup({ type: PickupType.pickup, id, x: locationNull, y: 0, z: 0, playerId: playerId() }, pickup =>
@@ -822,4 +822,23 @@ export function quaccAttacc(): number
 		toggleSwatter(true);
 	}
 	return started;
+}
+
+/**
+ * Lets go of guests that ducks were carrying when the plugin stopped, for example when the plugin is reloaded during an
+ * attack or a park saved during an attack is loaded again. Such guests are still picked up, with their position and animation
+ * frozen, so they would hang in the air on one frame of the hanging animation forever. They fall to the ground instead.
+ * Attacks from before a park was loaded are forgotten, as their ducks and guests belong to the old park.
+ */
+export function releaseStrandedGuests(): void
+{
+	attacks = [];
+	stopIfDone();
+
+	for (const guest of map.getAllEntities("guest"))
+	{
+		if (guest.id !== null && guest.x !== locationNull && guest.animation === "hanging"
+			&& guest.getFlag("positionFrozen") && guest.getFlag("animationFrozen"))
+			land(guest, guest.z);
+	}
 }
