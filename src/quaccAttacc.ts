@@ -1,5 +1,7 @@
 // Quacc Attacc: every duck on screen swoops down on a park guest, grabs the guest with its feet like a bird of prey, flies
-// away with the guest dangling below it for 15 to 35 seconds and then lets go, so the guest falls back to the ground.
+// away with the guest dangling below it for a while (the "Attacc Time" in the window) and then lets go, so the guest falls back
+// to the ground. About one in ten ducks instead carries its guest off the edge of the map, into the void, where the guest is
+// removed from the game just like a guest dropped into the void with the pincer tool.
 //
 // Picking up and dropping goes through the same "peeppickup" game action as the pincer tool, so the guest is taken off rides
 // and out of queues properly, and lands exactly like a guest dropped by the pincer. The pincer can only hold one guest per
@@ -8,7 +10,8 @@
 // "hanging" animation that the pincer tool shows, with its raised hands at the duck's feet. When the duck lets go, the guest is
 // handed back to the game, which lets it fall with its normal falling animation and speed.
 //
-// Ducks only go after guests in the park who are standing on a footpath, so never guests on rides or inside shops and toilets.
+// Ducks go after any guest in the park, except guests the game will not let be picked up: guests on rides, inside shops and
+// toilets, at the front of a queue, and so on.
 
 import { store } from "openrct2-flexui";
 
@@ -22,8 +25,6 @@ interface AttackDuck extends Entity
 }
 
 const ticksPerSecond = 40;
-const minCarryTicks = 15 * ticksPerSecond;
-const maxCarryTicks = 35 * ticksPerSecond;
 const dropRetryTicks = 2 * ticksPerSecond; // When the guest cannot be dropped here, try again after this long
 
 const huntSpeed = 3; // Map units per tick while swooping down on the guest
@@ -32,6 +33,8 @@ const takeoffHeight = 64; // How high above the water a duck climbs before it sw
 const takeoffReach = 24; // How far towards its guest a duck moves while climbing out of the water
 const waterAnimations = ["swim", "drink", "doubleDrink"]; // Duck animations of ducks that are on the water
 const carrySpeed = 0.825; // Map units per tick while flying away with the guest (ducks normally fly at 0.5)
+const voidChance = 0.1; // Share of the ducks that carry their guest into the void instead of dropping it
+const voidSpeed = 8; // Map units per tick while carrying a guest into the void out of sight, so it does not take minutes
 const grabDistance = 8; // How close the duck needs to be to grab the guest
 const minFlightHeight = 128; // How high above the pickup point the duck flies with the guest
 const maxFlightHeight = 208;
@@ -51,12 +54,13 @@ const locationNull = -32768;
 // Types of the "peeppickup" game action.
 const PickupType = { pickup: 0, cancel: 1, place: 2 };
 
-/** Whether ducks are attacking right now. */
+/** Whether the attack is on: from "Start Attacc" until "Stop Attacc". */
 export const isAttacking = store<boolean>(false);
 /** Whether the tool to make ducks drop their guests by clicking them is active. */
 export const isSwatting = store<boolean>(false);
-/** Roughly how many seconds until every duck has dropped its guest, while ducks are attacking. */
-export const secondsLeft = store<number>(0);
+/** The shortest and longest time a duck carries its guest before dropping it, in seconds. */
+export const minCarrySeconds = store<number>(5);
+export const maxCarrySeconds = store<number>(20);
 
 const swatterToolId = "quacc-swatter";
 
@@ -81,9 +85,15 @@ interface Attack
 	position: CoordsXYZ;
 	/** Guests this duck failed to pick up, so it does not try them again. */
 	rejected: number[];
+	/** Whether this duck carries its guest into the void instead of dropping it. */
+	toVoid: boolean;
 }
 
 let attacks: Attack[] = [];
+/** Ducks that joined the current attack, so ducks that dropped their guest and are flying off do not join again. */
+let usedDuckIds: number[] = [];
+let joinTicks = 0;
+const joinIntervalTicks = ticksPerSecond; // How often ducks on screen that are not attacking yet are sent after a guest
 let tickSubscription: IDisposable | null = null;
 let duckFeetY: number | null = null;
 
@@ -210,45 +220,42 @@ function getHangDepth(guest: Guest): number
 }
 
 /**
- * Whether the guest is in the park and standing on a footpath on park land. Guests on rides, inside shops and toilets, or
- * falling are not. The cheap checks go first and the tile is only looked up once, as this runs for every guest in the park.
+ * Whether the game would let this guest be picked up right now. It does not for guests on rides, inside shops, stalls and
+ * toilets (which are rides too), at the front of a queue, walking into or out of a ride or the park, or buying something.
+ * Asking the game is a query, so nothing changes and no error is shown.
  */
-function isTargetable(guest: Guest): boolean
+function canBePickedUp(guest: Guest): boolean
 {
-	if (!guest.isInPark || guest.x === locationNull || guest.id === null)
-		return false;
-
-	let onPath = false, owned = false;
-	const tile = map.getTile(Math.floor(guest.x / 32), Math.floor(guest.y / 32));
-	for (const element of tile.elements)
-	{
-		if (element.type === "surface")
-			owned = (element as SurfaceElement).hasOwnership;
-		// Guests on sloped paths are between the bottom and the top of the slope.
-		else if (element.type === "footpath" && guest.z >= element.baseZ && guest.z <= element.baseZ + 16)
-			onPath = true;
-	}
-	return onPath && owned;
-}
-
-interface Candidate
-{
-	guest: Guest;
-	onScreen: boolean;
+	let allowed = false;
+	context.queryAction("peeppickup", { type: PickupType.pickup, id: guest.id, x: locationNull, y: 0, z: 0, playerId: playerId() },
+		result => allowed = !result.error);
+	return allowed;
 }
 
 /**
- * All guests a duck could go after right now.
+ * Whether the guest is in the park and somewhere on the map, which rules out guests sitting in ride vehicles. Cheap enough to
+ * run for every guest in the park.
  */
-function getCandidates(): Candidate[]
+function isInParkOnMap(guest: Guest): boolean
 {
-	const candidates: Candidate[] = [];
-	for (const guest of map.getAllEntities("guest"))
-	{
-		if (isTargetable(guest))
-			candidates.push({ guest, onScreen: isOnScreen(guest) });
-	}
-	return candidates;
+	return guest.isInPark && guest.x !== locationNull && guest.id !== null;
+}
+
+/**
+ * Whether a duck can go after this guest right now: any guest in the park that is not on a ride or in a toilet or shop.
+ */
+function isTargetable(guest: Guest): boolean
+{
+	return isInParkOnMap(guest) && canBePickedUp(guest);
+}
+
+/**
+ * All guests in the park that are somewhere on the map. Whether the game would let them be picked up is only asked for the
+ * guests that ducks actually pick, as asking for every guest in a big park takes a while.
+ */
+function getCandidates(): Guest[]
+{
+	return map.getAllEntities("guest").filter(isInParkOnMap);
 }
 
 function isTargeted(guestId: number, except: Attack | null): boolean
@@ -262,28 +269,36 @@ function isTargeted(guestId: number, except: Attack | null): boolean
 }
 
 /**
- * Finds the nearest guest that no other duck is after, preferring guests that are on screen.
+ * Picks a random guest that can be picked up, that no other duck is after or carrying, and that this duck has not failed to
+ * pick up before. Guests on screen come first, so the attack happens where the player is looking; guests elsewhere in the
+ * park are only picked when there are no free guests on screen.
  */
-function findTarget(duck: AttackDuck, attack: Attack | null, candidates: Candidate[] = getCandidates()): Guest | null
+function findTarget(attack: Attack | null, candidates: Guest[] = getCandidates()): Guest | null
 {
 	const rejected = attack ? attack.rejected : [];
-	let best: Guest | null = null;
-	let bestDistance = Infinity;
-	let bestOnScreen = false;
-	for (const { guest, onScreen } of candidates)
+	const onScreen: Guest[] = [], offScreen: Guest[] = [];
+	for (const guest of candidates)
 	{
-		if (isTargeted(guest.id as number, attack) || rejected.indexOf(guest.id as number) >= 0)
-			continue;
-
-		const distance = distanceSquared(duck, guest);
-		if ((onScreen && !bestOnScreen) || (onScreen === bestOnScreen && distance < bestDistance))
-		{
-			best = guest;
-			bestDistance = distance;
-			bestOnScreen = onScreen;
-		}
+		if (!isTargeted(guest.id as number, attack) && rejected.indexOf(guest.id as number) < 0)
+			(isOnScreen(guest) ? onScreen : offScreen).push(guest);
 	}
-	return best;
+	return pickRandom(onScreen) || pickRandom(offScreen);
+}
+
+/**
+ * Picks a random guest from the list that the game lets be picked up right now. Removes the guests it tried from the list.
+ */
+function pickRandom(guests: Guest[]): Guest | null
+{
+	while (guests.length > 0)
+	{
+		const index = Math.floor(Math.random() * guests.length);
+		const guest = guests[index];
+		if (canBePickedUp(guest))
+			return guest;
+		guests.splice(index, 1); // On a ride, in a toilet or shop, ...: try another one
+	}
+	return null;
 }
 
 /**
@@ -419,7 +434,6 @@ function endAttack(attack: Attack): void
 	const index = attacks.indexOf(attack);
 	if (index >= 0)
 		attacks.splice(index, 1);
-	stopIfDone();
 }
 
 /**
@@ -477,9 +491,15 @@ function grab(attack: Attack, guest: Guest): void
 			hangGuestBelowDuck(attack, carriedGuest, carryingDuck);
 
 			carryingDuck.animation = "flyAway"; // Slow, heavy flaps while carrying
-			// Fly off with the guest in a random direction.
-			attack.heading = Math.random() * 2 * Math.PI;
-			attack.waypoint = pickNextWaypoint(attack, carryingDuck);
+			if (attack.toVoid)
+				// Fly off with the guest to the nearest edge of the map.
+				attack.waypoint = getVoidPoint(carryingDuck, origin.z + randomInt(minFlightHeight, maxFlightHeight));
+			else
+			{
+				// Fly off with the guest in a random direction.
+				attack.heading = Math.random() * 2 * Math.PI;
+				attack.waypoint = pickNextWaypoint(attack, carryingDuck);
+			}
 			attack.hangingTicks = 0;
 			attack.phase = "carrying";
 		});
@@ -582,7 +602,7 @@ function updateHunting(attack: Attack, duck: AttackDuck): void
 	let guest = attack.guestId >= 0 ? getGuest(attack.guestId) : null;
 	if (!guest || !isTargetable(guest))
 	{
-		guest = findTarget(duck, attack);
+		guest = findTarget(attack);
 		if (!guest)
 		{
 			releaseDuck(attack);
@@ -611,6 +631,16 @@ function updateCarrying(attack: Attack, duck: AttackDuck): void
 		return;
 	}
 
+	if (attack.toVoid)
+	{
+		const arrived = flyTowards(attack, duck, attack.waypoint, getVoidSpeed(attack));
+		hangGuestBelowDuck(attack, guest, duck);
+		animateHanging(attack, guest);
+		if (arrived)
+			vanish(attack, guest);
+		return;
+	}
+
 	if (flyTowards(attack, duck, attack.waypoint, carrySpeed))
 		attack.waypoint = pickNextWaypoint(attack, duck);
 	hangGuestBelowDuck(attack, guest, duck);
@@ -618,6 +648,57 @@ function updateCarrying(attack: Attack, duck: AttackDuck): void
 
 	if (--attack.carryTicksLeft <= 0)
 		tryToLetGo(attack, guest);
+}
+
+/**
+ * The point above the void just past the nearest edge of the map: the outermost row of tiles, which is not part of the map.
+ */
+function getVoidPoint(from: CoordsXY, z: number): CoordsXYZ
+{
+	const size = map.size;
+	const low = 16, highX = (size.x - 1) * 32 + 16, highY = (size.y - 1) * 32 + 16;
+	const edges = [
+		{ distance: from.x - low, x: low, y: from.y },
+		{ distance: highX - from.x, x: highX, y: from.y },
+		{ distance: from.y - low, x: from.x, y: low },
+		{ distance: highY - from.y, x: from.x, y: highY }
+	];
+	let nearest = edges[0];
+	for (const edge of edges)
+	{
+		if (edge.distance < nearest.distance)
+			nearest = edge;
+	}
+	return { x: nearest.x, y: nearest.y, z };
+}
+
+/**
+ * Ducks carry their guest into the void at the normal carrying speed while the player can see them, and hurry once they are
+ * off screen, as the edge of the map can be far away.
+ */
+function getVoidSpeed(attack: Attack): number
+{
+	return isOnScreen(attack.position) ? carrySpeed : voidSpeed;
+}
+
+/**
+ * The duck has carried its guest over the void: the guest is removed from the game, the same as a guest that falls into the
+ * void, and the duck flies away.
+ */
+function vanish(attack: Attack, guest: Guest): void
+{
+	try
+	{
+		guest.remove();
+	}
+	catch
+	{
+		// The game would not remove the guest, so drop it instead.
+		letGo(attack, guest);
+		return;
+	}
+	releaseDuck(attack);
+	endAttack(attack);
 }
 
 function onTick(): void
@@ -647,7 +728,13 @@ function onTick(): void
 		else
 			updateCarrying(attack, duck);
 	}
-	updateCountdown();
+
+	// Ducks that came on screen during the attack, or that had no free guest yet, join in.
+	if (++joinTicks >= joinIntervalTicks)
+	{
+		joinTicks = 0;
+		sendDucksOnScreen();
+	}
 }
 
 /**
@@ -663,45 +750,13 @@ function updateTakingOff(attack: Attack, duck: AttackDuck): void
 }
 
 /**
- * Estimates how long until the last duck drops its guest: the time a hunting duck still needs to reach its guest, plus the
- * time each duck will carry its guest. It can go up a little when a guest cannot be dropped yet and the duck tries again.
+ * A random time to carry a guest for, between the shortest and longest "Attacc Time" set in the window.
  */
-function updateCountdown(): void
+function getCarryTicks(): number
 {
-	if (attacks.length === 0)
-		return;
-
-	let ticks = 0;
-	for (const attack of attacks)
-	{
-		let left = Math.max(attack.carryTicksLeft, 0);
-		if (attack.phase === "takingOff" || attack.phase === "hunting")
-		{
-			const guest = getGuest(attack.guestId);
-			if (guest)
-			{
-				const dz = guest.z + attack.hangDepth - attack.position.z;
-				left += Math.sqrt(distanceSquared(attack.position, guest) + dz * dz) / huntSpeed;
-			}
-			if (attack.phase === "takingOff")
-				left += Math.abs(attack.waypoint.z - attack.position.z) / takeoffSpeed;
-		}
-		ticks = Math.max(ticks, left);
-	}
-	const seconds = Math.max(1, Math.ceil(ticks / ticksPerSecond));
-	if (seconds !== secondsLeft.get())
-		secondsLeft.set(seconds);
-}
-
-function stopIfDone(): void
-{
-	if (attacks.length === 0 && tickSubscription)
-	{
-		tickSubscription.dispose();
-		tickSubscription = null;
-		isAttacking.set(false);
-		toggleSwatter(false);
-	}
+	const min = Math.max(1, Math.min(minCarrySeconds.get(), maxCarrySeconds.get()));
+	const max = Math.max(min, maxCarrySeconds.get());
+	return randomInt(min * ticksPerSecond, max * ticksPerSecond);
 }
 
 /**
@@ -754,74 +809,145 @@ export function toggleSwatter(active: boolean): void
 }
 
 /**
- * Sends every duck on screen after a guest. Returns how many ducks joined the attack.
+ * Sends the duck after a random guest. Returns false when there is no guest left for it, in which case the duck is left alone.
  */
-export function quaccAttacc(): number
+function sendDuck(duck: AttackDuck, candidates: Guest[]): boolean
 {
-	let started = 0;
-	let ducksOnScreen = 0;
-	let candidates: Candidate[] | null = null; // Looked up once, and only when there is a duck to send
+	const position = { x: duck.x, y: duck.y, z: duck.z };
+	const attack: Attack = {
+		duckId: duck.id as number,
+		guestId: -1,
+		phase: "hunting",
+		origin: position,
+		waypoint: position,
+		heading: 0,
+		carryTicksLeft: getCarryTicks(),
+		hangingTicks: 0,
+		hangDepth: fallbackFeetToHands,
+		position: position,
+		rejected: [],
+		toVoid: Math.random() < voidChance
+	};
+	const guest = findTarget(attack, candidates);
+	if (!guest)
+		return false;
+
+	attack.guestId = guest.id as number;
+	attack.hangDepth = getHangDepth(guest);
+	duck.positionFrozen = true;
+	duck.animationFrozen = false;
+	if (waterAnimations.indexOf(duck.animation) >= 0)
+	{
+		// On the water: climb out of it first, a little towards the guest, with slow, heavy flaps.
+		const dx = guest.x - duck.x, dy = guest.y - duck.y;
+		const distance = Math.sqrt(dx * dx + dy * dy);
+		const reach = distance > 0 ? Math.min(takeoffReach, distance) / distance : 0;
+		attack.waypoint = { x: duck.x + dx * reach, y: duck.y + dy * reach, z: duck.z + takeoffHeight };
+		attack.phase = "takingOff";
+		duck.animation = "flyAway";
+	}
+	else
+		duck.animation = "flyToWater"; // Quick flaps while swooping
+	attacks.push(attack);
+	usedDuckIds.push(duck.id as number);
+	return true;
+}
+
+interface SendResult
+{
+	onScreen: number;
+	sent: number;
+}
+
+/**
+ * Sends every duck on screen that has not joined the attack yet after a guest. Each duck is sent on its own, so that a duck without a free guest, or an error
+ * with one duck, never keeps the other ducks from joining.
+ */
+function sendDucksOnScreen(): SendResult
+{
+	const result: SendResult = { onScreen: 0, sent: 0 };
+	let candidates: Guest[] | null = null; // Looked up once, and only when there is a duck to send
 	for (const entity of map.getAllEntities("duck"))
 	{
 		const duck = entity as AttackDuck;
 		if (duck.id === null || !isOnScreen(duck))
 			continue;
-		ducksOnScreen++;
-		if (attacks.some(a => a.duckId === duck.id))
+		result.onScreen++;
+		if (usedDuckIds.indexOf(duck.id) >= 0 || attacks.some(a => a.duckId === duck.id))
 			continue;
 
-		const position = { x: duck.x, y: duck.y, z: duck.z };
-		const attack: Attack = {
-			duckId: duck.id,
-			guestId: -1,
-			phase: "hunting",
-			origin: position,
-			waypoint: position,
-			heading: 0,
-			carryTicksLeft: randomInt(minCarryTicks, maxCarryTicks), // Chosen up front so the countdown can include it
-			hangingTicks: 0,
-			hangDepth: fallbackFeetToHands,
-			position: position,
-			rejected: []
-		};
-		if (!candidates)
-			candidates = getCandidates();
-		const guest = findTarget(duck, attack, candidates);
-		if (!guest)
-			break; // No guests left to attack
-
-		attack.guestId = guest.id as number;
-		attack.hangDepth = getHangDepth(guest);
-		duck.positionFrozen = true;
-		duck.animationFrozen = false;
-		if (waterAnimations.indexOf(duck.animation) >= 0)
+		try
 		{
-			// On the water: climb out of it first, a little towards the guest, with slow, heavy flaps.
-			const dx = guest.x - duck.x, dy = guest.y - duck.y;
-			const distance = Math.sqrt(dx * dx + dy * dy);
-			const reach = distance > 0 ? Math.min(takeoffReach, distance) / distance : 0;
-			attack.waypoint = { x: duck.x + dx * reach, y: duck.y + dy * reach, z: duck.z + takeoffHeight };
-			attack.phase = "takingOff";
-			duck.animation = "flyAway";
+			if (!candidates)
+				candidates = getCandidates();
+			if (sendDuck(duck, candidates))
+				result.sent++;
 		}
-		else
-			duck.animation = "flyToWater"; // Quick flaps while swooping
-		attacks.push(attack);
-		started++;
+		catch
+		{
+			// Something went wrong with this duck; leave it out rather than keeping the other ducks from joining.
+		}
+	}
+	return result;
+}
+
+/**
+ * Starts the attack: every duck on screen is sent after a guest, and until the attack is stopped, ducks that come on screen
+ * later, or that had no free guest yet, join in too (see onTick). Each duck joins once; after dropping its guest it flies off.
+ */
+export function startAttacc(): void
+{
+	if (isAttacking.get())
+		return;
+
+	// Ducks and guests are moved directly by this plugin on this computer only, which would desync a multiplayer game.
+	if (network.mode !== "none")
+	{
+		ui.showError("Quacc Attacc", "Only works in single player games.");
+		return;
 	}
 
-	if (ducksOnScreen === 0)
-		park.postMessage({ type: "blank", text: "There are no ducks on screen right now." });
-	else if (started > 0)
+	usedDuckIds = [];
+	joinTicks = 0;
+	tickSubscription = context.subscribe("interval.tick", onTick);
+	isAttacking.set(true);
+	toggleSwatter(true);
+
+	const result = sendDucksOnScreen();
+	if (result.sent > 0)
 		park.postMessage({ type: "blank", text: "{RED}Ducks are attacking!" });
-	if (attacks.length > 0 && !tickSubscription)
+	else if (result.onScreen === 0)
+		park.postMessage({ type: "blank", text: "There are no ducks on screen yet. Ducks that come on screen will attack." });
+	else
+		park.postMessage({ type: "blank", text: "There are no guests the ducks can grab yet. The ducks will attack when there are." });
+}
+
+/**
+ * Stops the attack: no more ducks join, ducks on their way to a guest fly off, and ducks carrying a guest drop it right
+ * where they are.
+ */
+export function stopAttacc(): void
+{
+	if (tickSubscription)
 	{
-		tickSubscription = context.subscribe("interval.tick", onTick);
-		updateCountdown();
-		isAttacking.set(true);
-		toggleSwatter(true);
+		tickSubscription.dispose();
+		tickSubscription = null;
 	}
-	return started;
+	for (const attack of attacks.slice())
+	{
+		const guest = getGuest(attack.guestId);
+		if (guest && (attack.phase === "carrying" || guest.getFlag("positionFrozen")))
+			letGo(attack, guest);
+		else
+		{
+			releaseDuck(attack);
+			endAttack(attack);
+		}
+	}
+	attacks = [];
+	usedDuckIds = [];
+	isAttacking.set(false);
+	toggleSwatter(false);
 }
 
 /**
@@ -832,8 +958,9 @@ export function quaccAttacc(): number
  */
 export function releaseStrandedGuests(): void
 {
+	// The attacks belong to the old park, so forget them rather than stopping them.
 	attacks = [];
-	stopIfDone();
+	stopAttacc();
 
 	for (const guest of map.getAllEntities("guest"))
 	{
