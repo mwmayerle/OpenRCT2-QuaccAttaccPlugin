@@ -15,14 +15,8 @@
 
 import { store } from "openrct2-flexui";
 
-// Scripting properties added to ducks by the local OpenRCT2 fork.
-interface AttackDuck extends Entity
-{
-	positionFrozen: boolean;
-	animationFrozen: boolean;
-	animation: string;
-	orientation: number;
-}
+
+const minimumApiVersion = 125; // First plugin API version with the duck scripting API (OpenRCT2 v0.5.8)
 
 const ticksPerSecond = 40;
 const dropRetryTicks = 2 * ticksPerSecond; // When the guest cannot be dropped here, try again after this long
@@ -130,10 +124,10 @@ function playerId(): number
 	return network.mode === "none" ? 0 : network.currentPlayer.id;
 }
 
-function getDuck(id: number): AttackDuck | null
+function getDuck(id: number): Duck | null
 {
 	const entity = map.getEntity(id);
-	return entity && entity.type === "duck" ? entity as AttackDuck : null;
+	return entity && entity.type === "duck" ? entity as Duck : null;
 }
 
 function getGuest(id: number): Guest | null
@@ -304,7 +298,7 @@ function pickRandom(guests: Guest[]): Guest | null
 /**
  * Moves the duck a step towards the target and turns it to face where it is flying. Returns true when it arrived.
  */
-function flyTowards(attack: Attack, duck: AttackDuck, target: CoordsXYZ, speed: number): boolean
+function flyTowards(attack: Attack, duck: Duck, target: CoordsXYZ, speed: number): boolean
 {
 	const position = attack.position;
 	// Follow the duck if something else moved it, such as the Duck Editor.
@@ -335,7 +329,7 @@ function flyTowards(attack: Attack, duck: AttackDuck, target: CoordsXYZ, speed: 
 	return arrived;
 }
 
-function hangGuestBelowDuck(attack: Attack, guest: Guest, duck: AttackDuck): void
+function hangGuestBelowDuck(attack: Attack, guest: Guest, duck: Duck): void
 {
 	guest.x = duck.x;
 	guest.y = duck.y;
@@ -597,7 +591,7 @@ function land(guest: Guest, z: number): void
 	});
 }
 
-function updateHunting(attack: Attack, duck: AttackDuck): void
+function updateHunting(attack: Attack, duck: Duck): void
 {
 	let guest = attack.guestId >= 0 ? getGuest(attack.guestId) : null;
 	if (!guest || !isTargetable(guest))
@@ -621,7 +615,7 @@ function updateHunting(attack: Attack, duck: AttackDuck): void
 		grab(attack, guest);
 }
 
-function updateCarrying(attack: Attack, duck: AttackDuck): void
+function updateCarrying(attack: Attack, duck: Duck): void
 {
 	const guest = getGuest(attack.guestId);
 	if (!guest)
@@ -740,7 +734,7 @@ function onTick(): void
 /**
  * Climbs out of the water with slow, heavy flaps, then starts swooping at the guest.
  */
-function updateTakingOff(attack: Attack, duck: AttackDuck): void
+function updateTakingOff(attack: Attack, duck: Duck): void
 {
 	if (flyTowards(attack, duck, attack.waypoint, takeoffSpeed))
 	{
@@ -811,7 +805,7 @@ export function toggleSwatter(active: boolean): void
 /**
  * Sends the duck after a random guest. Returns false when there is no guest left for it, in which case the duck is left alone.
  */
-function sendDuck(duck: AttackDuck, candidates: Guest[]): boolean
+function sendDuck(duck: Duck, candidates: Guest[]): boolean
 {
 	const position = { x: duck.x, y: duck.y, z: duck.z };
 	const attack: Attack = {
@@ -869,7 +863,7 @@ function sendDucksOnScreen(): SendResult
 	let candidates: Guest[] | null = null; // Looked up once, and only when there is a duck to send
 	for (const entity of map.getAllEntities("duck"))
 	{
-		const duck = entity as AttackDuck;
+		const duck = entity as Duck;
 		if (duck.id === null || !isOnScreen(duck))
 			continue;
 		result.onScreen++;
@@ -899,6 +893,13 @@ export function startAttacc(): void
 {
 	if (isAttacking.get())
 		return;
+
+	// OpenRCT2 versions before v0.5.8 load the plugin but have no duck scripting API, so the ducks would not move.
+	if (context.apiVersion < minimumApiVersion)
+	{
+		ui.showError("Quacc Attacc", "Requires OpenRCT2 v0.5.8 or later.");
+		return;
+	}
 
 	// Ducks and guests are moved directly by this plugin on this computer only, which would desync a multiplayer game.
 	if (network.mode !== "none")

@@ -6,10 +6,8 @@ carries its guest off the edge of the map and into the void.
 
 ## Requirements
 
-- **OpenRCT2 develop build from 17 November 2026 or later** (plugin API version 125). The plugin uses the duck scripting API
-  (`positionFrozen`, `animationFrozen`, `animation`, `orientation`) added in
-  [OpenRCT2 #27276](https://github.com/OpenRCT2/OpenRCT2/pull/27276), which is not in a release yet. Development builds are
-  available from [openrct2.io](https://openrct2.io/download/develop/) or through the launcher's develop channel.
+- **OpenRCT2 v0.5.8 or later.** The plugin uses the duck scripting API added in that version. On older versions it shows
+  an error instead of starting an attack. OpenRCT2 can be downloaded from [openrct2.io](https://openrct2.io/download/).
 - **Single player only.** The plugin moves ducks and guests directly, which would desync a multiplayer game, so it refuses to
   start an attack in multiplayer.
 

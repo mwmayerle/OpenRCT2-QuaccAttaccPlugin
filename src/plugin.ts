@@ -9,8 +9,7 @@ registerPlugin({
 	type: "local",
 	licence: "MIT",
 	/**
-	 * Needs the duck scripting API (`positionFrozen`, `animation`, `orientation`, ...) from the local OpenRCT2 build, the same
-	 * as the Duck Editor plugin.
+	 * Needs the duck scripting API (`positionFrozen`, `animation`, `orientation`, ...) added in OpenRCT2 v0.5.8.
 	 */
 	targetApiVersion: 125,
 	main: () =>
