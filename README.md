@@ -1,6 +1,6 @@
 # Quacc Attacc
 <img width="1047" height="753" alt="Screenshot 2026-12-06 at 9 37 53 AM" src="https://github.com/user-attachments/assets/84c17ccc-cada-47b7-8c8d-0ed038c9ee2b" />
-[![Demo here](https://www.youtube.com/watch?v=3n5To0WeomE)](https://www.youtube.com/watch?v=3n5To0WeomE)
+https://www.youtube.com/watch?v=3n5To0WeomE
 
 ## Description
 This is an OpenRCT2 plugin that makes the ducks target, swoop down, pick up guests, fly around for a random amount of time and then drop them between the two numbers selected by the user. The guests are then dropped. They'll play screaming sounds. You can also click on a duck carrying a guest to drop them.
