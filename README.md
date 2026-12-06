@@ -1,5 +1,6 @@
 # Quacc Attacc
 <img width="1047" height="753" alt="Screenshot 2026-12-06 at 9 37 53 AM" src="https://github.com/user-attachments/assets/84c17ccc-cada-47b7-8c8d-0ed038c9ee2b" />
+<img width="302" height="215" alt="Screenshot 2026-12-06 at 9 50 20 AM" src="https://github.com/user-attachments/assets/a58a41c2-69fd-460d-aefe-b0b5e8f2ea55" />
 https://www.youtube.com/watch?v=3n5To0WeomE
 
 ## Description
