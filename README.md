@@ -1,58 +1,13 @@
 # Quacc Attacc
 
-Quacc Attacc is an OpenRCT2 plugin that turns the park's ducks into birds of prey. Ducks swoop down on park guests, grab
-them by the hands, fly around with them dangling below and then drop them somewhere else in the park. Now and then, a duck
-carries its guest off the edge of the map and into the void.
+https://www.youtube.com/watch?v=3n5To0WeomE
+[![Demo here](https://www.youtube.com/watch?v=3n5To0WeomE)](https://www.youtube.com/watch?v=3n5To0WeomE)
 
-## Requirements
+## Description
+This is an OpenRCT2 plugin that makes the ducks target, swoop down, pick up guests, fly around for a random amount of time and then drop them between the two numbers selected by the user. The guests are then dropped. They'll play screaming sounds. You can also click on a duck carrying a guest to drop them.
 
-- **OpenRCT2 v0.5.8 or later.** The plugin uses the duck scripting API added in that version. On older versions it shows
-  an error instead of starting an attack. OpenRCT2 can be downloaded from [openrct2.io](https://openrct2.io/download/).
-- **Single player only.** The plugin moves ducks and guests directly, which would desync a multiplayer game, so it refuses to
-  start an attack in multiplayer.
-
-## Installation
-
-1. Download `QuaccAttacc.js` from the [latest release](../../releases/latest).
-2. Copy it into the OpenRCT2 `plugin` folder:
-   - Windows: `Documents\OpenRCT2\plugin`
-   - macOS: `~/Library/Application Support/OpenRCT2/plugin`
-   - Linux: `~/.config/OpenRCT2/plugin`
-3. Start OpenRCT2 and open **Quacc Attacc** from the map menu in the toolbar.
-
-## How to use
-
-- **Start Attacc** sends every duck on screen after a park guest. Until the attack is stopped, ducks that come on screen
-  later join in as well. Each duck attacks once: after dropping its guest, it flies off.
-- **Stop Attacc** ends the attack. Ducks on their way to a guest fly off and ducks carrying a guest drop it right where they
-  are.
-- **Attacc Time** sets how long a duck carries its guest: a random time between the two values, 5 to 20 seconds by default.
-  Changes apply to ducks that join the attack afterwards.
-- During an attack, click a duck (or the guest it carries) to make it drop the guest right there. Press Esc to stop this.
-
-### What the ducks do
-
-- Ducks on the water take off first, then swoop down on a random guest, preferring guests on screen.
-- Ducks never go after guests the game won't let be picked up: guests on rides, inside shops, stalls and toilets, at the
-  front of a queue, or buying something. Each guest is grabbed by one duck at a time.
-- Ducks only drop a guest where the pincer tool could place it. Anywhere else, they keep flying and try again 2 seconds
-  later. Dropped guests fall with the game's normal falling animation and speed.
-- Guests scream when a duck grabs them and when it drops them.
-- About one in ten ducks carries its guest to the nearest edge of the map instead. The guest is removed from the park, the
-  same as a guest dropped into the void with the pincer tool.
-
-Guests are picked up and put down with the same game action as the pincer tool. If the plugin is reloaded or a park is
-loaded in the middle of an attack, guests left hanging in the air are dropped.
-
-## Building from source
-
-Install the dependencies with `npm install`.
-
-- `npm run build:dev` builds an unminified development version into the OpenRCT2 plugin folder.
-- `npm start` watches `src` and rebuilds the development version when source files change.
-- `npm run build` creates a minified release build in `dist/QuaccAttacc.js`.
-
-The development output path can be changed in `rollup.config.js`.
+## Disclaimer
+This is AI slop. Use at your own risk. I am not responsible if it destroys your save file. Also feel free to copy and do whatever with this.
 
 ## License
 
