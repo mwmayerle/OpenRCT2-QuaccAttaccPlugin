@@ -37,6 +37,7 @@ carries its guest off the edge of the map and into the void.
   front of a queue, or buying something. Each guest is grabbed by one duck at a time.
 - Ducks only drop a guest where the pincer tool could place it. Anywhere else, they keep flying and try again 2 seconds
   later. Dropped guests fall with the game's normal falling animation and speed.
+- Guests scream when a duck grabs them and when it drops them.
 - About one in ten ducks carries its guest to the nearest edge of the map instead. The guest is removed from the park, the
   same as a guest dropped into the void with the pincer tool.
 

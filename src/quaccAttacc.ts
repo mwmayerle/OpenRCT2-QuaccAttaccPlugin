@@ -17,6 +17,8 @@ import { store } from "openrct2-flexui";
 
 
 const minimumApiVersion = 125; // First plugin API version with the duck scripting API (OpenRCT2 v0.5.8)
+const audioApiVersion = 127; // First plugin API version with the audio scripting API (OpenRCT2 v0.5.8)
+const screams: SoundName[] = ["scream_1", "scream_2", "scream_3", "scream_4", "scream_5", "scream_6", "scream_7", "scream_8"];
 
 const ticksPerSecond = 40;
 const dropRetryTicks = 2 * ticksPerSecond; // When the guest cannot be dropped here, try again after this long
@@ -444,6 +446,19 @@ function releaseDuck(attack: Attack): void
 	}
 }
 
+/**
+ * Plays one of the game's ride screams at the guest's position, so it is quieter and panned when the guest is off to the side
+ * or off screen. A slightly random playback speed makes repeated screams sound less alike. Silent on OpenRCT2 builds from
+ * before the audio scripting API.
+ */
+function scream(guest: Guest): void
+{
+	if (context.apiVersion < audioApiVersion)
+		return;
+	const sound = screams[randomInt(0, screams.length - 1)];
+	audio.playSound(sound, { x: guest.x, y: guest.y, z: guest.z }, randomBetween(0.9, 1.1));
+}
+
 function grab(attack: Attack, guest: Guest): void
 {
 	attack.phase = "busy";
@@ -479,6 +494,7 @@ function grab(attack: Attack, guest: Guest): void
 			}
 
 			setCarried(carriedGuest, true);
+			scream(carriedGuest);
 			carriedGuest.animation = "hanging";
 			carriedGuest.animationOffset = 0;
 			attack.hangDepth = getHangDepth(carriedGuest);
@@ -508,6 +524,7 @@ function letGo(attack: Attack, guest: Guest): void
 {
 	releaseDuck(attack);
 	attack.phase = "busy";
+	scream(guest);
 	land(guest, guest.z);
 	endAttack(attack);
 }
